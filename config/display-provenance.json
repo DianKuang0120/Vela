@@ -1,0 +1,110 @@
+{
+  "device": {
+    "user_model": "OnePlus Ace 5",
+    "device_tree_model": "Qualcomm Technologies, Inc. Pineapple MTP,giulia",
+    "compatible": ["qcom,pineapple-mtp", "qcom,pineapple", "qcom,pineapplep-mtp", "qcom,pineapplep", "qcom,mtp"],
+    "msm_id": [[557, 131072], [577, 131072]],
+    "board_id": [8, 0],
+    "android_boot_branch": "oneplus/sm8650_b_16.0.0_ace_5",
+    "android_boot_branch_commit": "453d8875f815bf9dfad9035982861226a4823a6c",
+    "branch_is_reference_not_a_claim_of_identical_installed_firmware": true
+  },
+  "live_device_evidence": {
+    "method": "read-only /sys/firmware/devicetree/base, /proc/iomem and /sys/class/drm; no boot partition writes",
+    "kernel_reservation": {
+      "base": "0xa8000000",
+      "size": "0x10000000",
+      "source": "Mu-Silicium Platforms/OnePlus/giuliaPkg/Library/MemoryMapLib/MemoryMapLib.c"
+    },
+    "running_kernel_iomem": {
+      "kernel_code": "0xa8010000-0xa9ceffff",
+      "kernel_data": "0xaa100000-0xaa4affff",
+      "source": "/proc/iomem on the running Android kernel"
+    },
+    "boot_a": {
+      "header_version": 4,
+      "kernel_bytes": 36710912,
+      "ramdisk_bytes": 0,
+      "kernel_magic": "MZ / PE32+ ARM64 EFI application, subsystem EFI_APPLICATION",
+      "note": "stock Android slot is a PE Image; the ABL BootShim precedent proves this ABL also accepts a non-PE ARM64 Image"
+    },
+    "runtime_dtb_display": {
+      "mdp_phys": ["0x0ae00000", "0x00084000"],
+      "splash_region": ["0xd5100000", "0x02b00000"],
+      "sspp_offsets": ["0x5000", "0x7000", "0x9000", "0xb000", "0x25000", "0x27000", "0x29000", "0x2b000", "0x2d000", "0x2f000"],
+      "ctl_offsets": ["0x16000", "0x17000", "0x18000", "0x19000", "0x1a000", "0x1b000"],
+      "mixer_offsets": ["0x45000", "0x46000", "0x47000", "0x48000", "0x49000", "0x4a000", "0xf0f", "0xf0f", "0xf0f", "0xf0f"],
+      "selected_panel_from_bootargs": "qcom,mdss_dsi_panel_AA577_P_3_A0020_dsc_cmd",
+      "saved_firmware_dtb": "/data/local/ESP/EFI/fwdt.dtb (also passes the same strict gate; not the same snapshot as the Android runtime DT)"
+    },
+    "live_drm": {
+      "connector": "card0-DSI-1",
+      "status": "connected",
+      "enabled": true,
+      "reported_modes": ["1264x2780x120cmd", "1264x2780x60cmd", "1264x2780x90cmd"]
+    }
+  },
+  "abl_fake_kernel_precedent": {
+    "boot_shim_bin": {
+      "path": "Mainline-Kernel/Mu-Silicium/BootShim/BootShim.bin",
+      "bytes": 112,
+      "text_offset": "0xa7100000",
+      "image_size": "0x300000",
+      "flags": 0,
+      "sha256": "5037409d4edb573b0cfc1e70acef2b0d068e0d9e0c2c2a61dfd34f94b2c3d539",
+      "mechanism": "ABL loads this non-PE ARM64 Image at the Kernel reservation and jumps to offset 0; BootShim copies the UEFI FD to 0xa7100000 and jumps to it."
+    },
+    "mu_silicium_boot_config": {
+      "file": "Mainline-Kernel/Mu-Silicium/Resources/Configs/giulia.toml",
+      "header_version": 4,
+      "os_version": "16.0.0",
+      "os_patch_level": "2026-07",
+      "kernel_compression": "gzip",
+      "append_dtb": true,
+      "boot_shim_requires_kernel_header": true
+    },
+    "conclusion": "The same ABL launch model can run a Vela fake kernel: ARM64 Image header at offset 0, branch to a loader, loader branches to the appended Vela payload."
+  },
+  "upstream_hardware_sources": {
+    "repository": "https://github.com/OnePlusOSS/android_kernel_modules_and_devicetree_oneplus_sm8650",
+    "revision": "453d8875f815bf9dfad9035982861226a4823a6c",
+    "sha256": {
+      "vendor/qcom/proprietary/display-devicetree/display/pineapple-sde-common.dtsi": "d9f0f18a3672f5391337a7a1dafc91eeabaa37ba9888a8c207380faba06a0b5e",
+      "vendor/qcom/proprietary/display-devicetree/display/pineapple-sde.dtsi": "da363d8839a26456855d5909a10568a032fe68ff120ca813d374e34025cc0b09",
+      "vendor/qcom/proprietary/display-devicetree/oplus/giulia-23851-display-pineapple-overlay.dtsi": "a72ee2a60d9a07c4be1a64c1181927544520de8fb961ed0063c7a0139f9b6448",
+      "vendor/qcom/proprietary/display-devicetree/oplus/panel/dsi-panel-AA577-P-3-A0020-dsc-cmd.dtsi": "edff28d2f3c7f913e2061b05b6297917ffc23a14d66e3ce240395a176cf9a023",
+      "vendor/qcom/opensource/display-drivers/msm/sde/sde_hw_ctl.c": "5a821b52cc82404687cbc7b05e14dba65e4867a7dc3cae584f53aa1752a9340f",
+      "vendor/qcom/opensource/display-drivers/msm/sde/sde_hw_sspp.c": "52f62f15f37e41cd8b96fd398a77ee989566e44c6a6128e5cd9854ed1260a243",
+      "vendor/qcom/opensource/display-drivers/msm/sde/sde_hw_catalog.c": "b2d0da852d489f3d75a58a09a4108f1304ee04e2844db00ee64e4eeee06417e",
+      "vendor/qcom/opensource/display-drivers/msm/sde/sde_formats.c": "bb70449befffc29660e7684f99b3c4730f37bfbb9f7a991e9e7b91f48208a5"
+    }
+  },
+  "probe_design": {
+    "launch": "ABL -> fake ARM64 Image at 0xa8000000 -> offset 0 loader -> appended Vela shim",
+    "image_header": "text_offset=0, image_size=loader+shim, flags=0 (BootShim precedent)",
+    "payload": "Vela shim linked at 0x40200000, relocated at runtime",
+    "payload_offset": "0x1000 (page-aligned; required by adrp/:lo12)",
+    "display": "read SDE CTL/SSPP/mixer state, reject unsupported routes, draw XRGB test pattern into the validated splash surface, then CTL_START in command mode",
+    "not_used_for_render": ["UEFI GOP", "ESP", "systemd-boot", "Mu-Silicium", "panel reset", "display mode change"],
+    "no_writes": ["boot_a", "boot_b", "vbmeta", "EFI variables", "SDE configuration registers other than CTL_START=1"],
+    "debug": "display status is kept in memory for inspection; no serial/console dependency"
+  },
+  "packaging": {
+    "boot_header_version": 4,
+    "ramdisk": "none",
+    "kernel": "fake kernel loader + Vela shim, uncompressed",
+    "test_method": "fastboot boot only; never flash boot_a/boot_b",
+    "fallback": "power-cycle; the normal boot image and both slots remain unchanged"
+  },
+  "validation": {
+    "live_fdt_accepted_by_host_parser": true,
+    "saved_firmware_fdt_accepted_by_host_parser": true,
+    "synthetic_sde_route_tests": "passed; fake registers only",
+    "pixel_pattern_host_test": "passed",
+    "raw_arm64_probe_build": "4 MiB slot, no undefined symbols",
+    "abl_fake_kernel_build": "loader 0x401000 bytes, payload offset 0x1000, header v4, no ramdisk",
+    "abl_fake_kernel_unicorn": "loader reaches the page-aligned shim and completes with synthetic DT/SDE registers; no physical rendering claim",
+    "physical_abl_boot": false,
+    "physical_rendering": false
+  }
+}
