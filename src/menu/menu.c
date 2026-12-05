@@ -305,8 +305,8 @@ static void menu_text_center(vela_framebuffer_t *fb, const char *text,
     vela_text(fb, text, x, y, scale);
 }
 
-/* Two built-in power actions follow the selectable Manifest entries. */
-#define PROBE_MENU_BUILTINS 2U
+/* Settings and two built-in power actions follow the selectable entries. */
+#define PROBE_MENU_BUILTINS 3U
 
 static uint32_t vela_menu_selectable(const struct vela_manifest *menu)
 {
@@ -318,7 +318,8 @@ static const char *vela_menu_label(const struct vela_manifest *menu,
 {
     uint32_t manifest_items = menu->count ? menu->count - 1 : 0;
     if (index < manifest_items) return menu->entries[index].name;
-    if (index == manifest_items) return "REBOOT";
+    if (index == manifest_items) return "SETTINGS";
+    if (index == manifest_items + 1) return "REBOOT";
     return "POWER OFF";
 }
 
@@ -389,8 +390,9 @@ static const vela_icon_t *vela_menu_icon_for(
             return &vela_icon_uefi;
         return NULL;
     }
-    if (index == manifest_items) return &vela_icon_reboot;
-    if (index == manifest_items + 1) return &vela_icon_power;
+    if (index == manifest_items) return &vela_icon_settings;
+    if (index == manifest_items + 1) return &vela_icon_reboot;
+    if (index == manifest_items + 2) return &vela_icon_power;
     return NULL;
 }
 
@@ -412,9 +414,8 @@ static void vela_fb_write32(vela_framebuffer_t *fb,
     *pixel = value;
 }
 
-/* Draw an ARGB icon scaled to 12 * menu scale pixels tall.  The icons are
- * alpha-blended so the Android head and the UEFI shield sit correctly on
- * both the dark row and the blue highlight. */
+/* Draw an ARGB icon at its configured menu scale. Icons are alpha-blended so
+ * they remain clear on both the dark row and the blue highlight. */
 static void vela_menu_draw_icon(vela_framebuffer_t *fb,
                                  const struct vela_manifest *menu,
                                  const struct vela_menu_geo *g,
@@ -683,6 +684,241 @@ static int menu_present(const struct vela_display *display,
 {
     vela_menu_draw(fb, menu, selected);
     if (has_second && fb2) vela_menu_draw(fb2, menu, selected);
+    clean_framebuffer((uintptr_t)surface->framebuffer.render_address,
+                      surface->framebuffer.buffer_size);
+    if (has_second && fb2)
+        clean_framebuffer((uintptr_t)surface->framebuffer2.render_address,
+                          surface->framebuffer2.buffer_size);
+    vela_fb_sync();
+    return vela_display_present(display, io, surface);
+}
+
+static size_t vela_settings_append(char *buffer, size_t capacity,
+                                   size_t length, const char *text)
+{
+    while (*text && length + 1 < capacity)
+        buffer[length++] = *text++;
+    if (capacity) buffer[length] = '\0';
+    return length;
+}
+
+static size_t vela_settings_append_u32(char *buffer, size_t capacity,
+                                       size_t length, uint32_t value)
+{
+    char digits[10];
+    size_t count = 0;
+    do {
+        digits[count++] = (char)('0' + value % 10U);
+        value /= 10U;
+    } while (value && count < sizeof(digits));
+    while (count && length + 1 < capacity)
+        buffer[length++] = digits[--count];
+    if (capacity) buffer[length] = '\0';
+    return length;
+}
+
+static void vela_settings_device_tree_model(const void *fdt,
+                                             char *buffer, size_t capacity)
+{
+    if (!capacity) return;
+    const char *model = fdt ? dt_string(fdt, 0, "model") : NULL;
+    size_t length = 0;
+    bool previous_space = true;
+    if (model) {
+        while (*model && length + 1 < capacity) {
+            unsigned char c = (unsigned char)*model++;
+            if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
+            bool valid = (c >= 'A' && c <= 'Z') ||
+                         (c >= '0' && c <= '9') || c == '-' || c == '/';
+            if (!valid) {
+                if (previous_space) continue;
+                c = ' ';
+                previous_space = true;
+            } else {
+                previous_space = false;
+            }
+            buffer[length++] = (char)c;
+        }
+    }
+    while (length && buffer[length - 1] == ' ') --length;
+    if (!length) {
+        const char *fallback = "UNKNOWN";
+        length = 0;
+        while (fallback[length] && length + 1 < capacity) {
+            buffer[length] = fallback[length];
+            ++length;
+        }
+    }
+    buffer[length] = '\0';
+}
+
+static void vela_settings_timeout_text(uint32_t timeout_ms, char *buffer,
+                                       size_t capacity)
+{
+    if (!timeout_ms) {
+        (void)vela_settings_append(buffer, capacity, 0, "OFF");
+        return;
+    }
+    if (timeout_ms == 3000U || timeout_ms == 5000U ||
+        timeout_ms == 10000U) {
+        size_t length = vela_settings_append_u32(
+            buffer, capacity, 0, timeout_ms / 1000U);
+        (void)vela_settings_append(buffer, capacity, length, " SEC");
+        return;
+    }
+    size_t length = vela_settings_append_u32(buffer, capacity, 0, timeout_ms);
+    (void)vela_settings_append(buffer, capacity, length, " MS");
+}
+
+static uint32_t vela_settings_next_timeout(uint32_t timeout_ms)
+{
+    if (!timeout_ms) return 3000U;
+    if (timeout_ms == 3000U) return 5000U;
+    if (timeout_ms == 5000U) return 10000U;
+    if (timeout_ms == 10000U) return 0;
+    return 3000U;
+}
+
+static uint32_t vela_settings_next_default(const struct vela_manifest *menu)
+{
+    uint32_t count = menu && menu->count ? menu->count - 1U : 0U;
+    if (!count) return 0;
+    for (uint32_t offset = 1; offset <= count; ++offset) {
+        uint32_t index = (menu->default_entry + offset) % count;
+        if (menu->entries[index].flags & MF_ENTRY_FLAG_EXECUTABLE)
+            return index;
+    }
+    return menu->default_entry;
+}
+
+static void vela_settings_draw_row(vela_framebuffer_t *fb,
+                                    const char *label, const char *value,
+                                    int32_t y, uint32_t scale,
+                                    bool selected)
+{
+    uint32_t label_scale = scale >= 2U ? scale / 2U : 1U;
+    uint32_t value_scale = scale >= 2U ? (scale * 3U) / 4U : 1U;
+    int32_t left = (int32_t)(fb->width / 12U + 6U * scale);
+    if (selected)
+        menu_rect(fb, (int32_t)(fb->width / 12U),
+                  y - (int32_t)(4U * scale),
+                  fb->width - fb->width / 6U,
+                  24U * scale, 0xff1f6febU);
+    vela_text(fb, label, left, y, label_scale);
+    vela_text(fb, value, left, y + (int32_t)(10U * scale),
+              value_scale);
+    menu_rect(fb, left, y + (int32_t)(19U * scale),
+              fb->width - 2U * (uint32_t)left, 2U,
+              0xff30363dU);
+}
+
+static void vela_settings_draw(vela_framebuffer_t *fb, const void *fdt,
+                                const struct vela_manifest *menu,
+                                uint32_t selected, uint32_t timeout_ms)
+{
+    if (!fb || !fb->width || !fb->height) return;
+    uint32_t scale = fb->width / 280U;
+    if (!scale) scale = 1;
+    fast_fill(fb, 0xff0d1117U);
+    menu_rect(fb, 0, 0, fb->width, 6U * scale, 0xff1f6febU);
+    int32_t margin = (int32_t)(fb->width / 12U);
+    int32_t panel_y = (int32_t)(fb->height / 8U);
+    int32_t panel_h = (int32_t)(fb->height * 3U / 4U);
+    (void)vela_fb_set_colors(fb, vela_native_color(fb, 0xff30363dU),
+                              vela_native_color(fb, 0xff30363dU));
+    (void)vela_fb_draw_rect(fb, margin, panel_y,
+                             fb->width - 2U * (uint32_t)margin,
+                             (uint32_t)panel_h, true);
+
+    menu_text_center(fb, "SETTINGS", (int32_t)(fb->height / 12U), scale);
+    menu_text_center(fb, "DEVICE INFORMATION",
+                     (int32_t)(fb->height / 7U),
+                     scale >= 2U ? scale / 2U : 1U);
+
+    char model[64];
+    char display[40];
+    char battery[40];
+    char entries[32];
+    char timeout[24];
+    vela_settings_device_tree_model(fdt, model, sizeof(model));
+    vela_settings_timeout_text(timeout_ms, timeout, sizeof(timeout));
+
+    size_t n = 0;
+    n = vela_settings_append_u32(display, sizeof(display), n, fb->width);
+    n = vela_settings_append(display, sizeof(display), n, " X ");
+    n = vela_settings_append_u32(display, sizeof(display), n, fb->height);
+    n = vela_settings_append(display, sizeof(display), n, " ");
+    n = vela_settings_append_u32(display, sizeof(display), n, fb->bpp);
+    (void)vela_settings_append(display, sizeof(display), n, " BPP");
+
+    n = 0;
+    if (vela_battery_valid) {
+        n = vela_settings_append_u32(battery, sizeof(battery), n,
+                                      vela_battery_mv);
+        n = vela_settings_append(battery, sizeof(battery), n, " MV ");
+        n = vela_settings_append_u32(battery, sizeof(battery), n,
+                                      vela_battery_pct > 100U ? 100U :
+                                      vela_battery_pct);
+        (void)vela_settings_append(battery, sizeof(battery), n, "%");
+    } else {
+        (void)vela_settings_append(battery, sizeof(battery), n,
+                                    "UNAVAILABLE");
+    }
+
+    n = 0;
+    n = vela_settings_append_u32(entries, sizeof(entries), n,
+                                  menu && menu->count ? menu->count - 1U : 0U);
+    (void)vela_settings_append(entries, sizeof(entries), n, " ENTRIES");
+
+    int32_t y = (int32_t)(fb->height / 5U);
+    int32_t step = (int32_t)(fb->height / 18U);
+    vela_settings_draw_row(fb, "DEVICE MODEL", "ONEPLUS ACE 5", y, scale,
+                            false);
+    vela_settings_draw_row(fb, "DEVICE TREE MODEL", model, y + step, scale,
+                            false);
+    vela_settings_draw_row(fb, "PLATFORM", "QUALCOMM SM8650",
+                            y + 2 * step, scale, false);
+    vela_settings_draw_row(fb, "DISPLAY", display, y + 3 * step, scale,
+                            false);
+    vela_settings_draw_row(fb, "BATTERY", battery, y + 4 * step, scale,
+                            false);
+    vela_settings_draw_row(fb, "CLOCK", vela_clock_valid ? "READY" :
+                            "NOT CONFIGURED", y + 5 * step, scale, false);
+    vela_settings_draw_row(fb, "BOOT OPTIONS", entries, y + 6 * step, scale,
+                            false);
+    const char *default_name = menu && menu->default_entry < menu->count ?
+        menu->entries[menu->default_entry].name : "UNKNOWN";
+    vela_settings_draw_row(fb, "DEFAULT BOOT", default_name,
+                            y + 7 * step, scale, selected == 0U);
+    vela_settings_draw_row(fb, "BOOT TIMEOUT", timeout,
+                            y + 8 * step, scale, selected == 1U);
+    vela_settings_draw_row(fb, "DISPLAY TEST", "COLOR BARS",
+                            y + 9 * step, scale, selected == 2U);
+    vela_settings_draw_row(fb, "BUTTON TEST", "CHECK KEYS",
+                            y + 10 * step, scale, selected == 3U);
+    vela_settings_draw_row(fb, "RETURN TO MENU", "PRESS POWER",
+                            y + 11 * step, scale, selected == 4U);
+
+    menu_text_center(fb, "SESSION ONLY",
+                     (int32_t)(fb->height * 12U / 14U),
+                     scale >= 2U ? scale / 2U : 1U);
+    menu_text_center(fb, "VOL NAV POWER SELECT",
+                     (int32_t)(fb->height * 13U / 14U),
+                     scale >= 2U ? scale / 2U : 1U);
+}
+
+static int vela_settings_present(const struct vela_display *display,
+                                  const struct vela_io *io,
+                                  const struct vela_surface *surface,
+                                  vela_framebuffer_t *fb,
+                                  vela_framebuffer_t *fb2,
+                                  bool has_second, const void *fdt,
+                                  const struct vela_manifest *menu,
+                                  uint32_t selected, uint32_t timeout_ms)
+{
+    vela_settings_draw(fb, fdt, menu, selected, timeout_ms);
+    if (has_second && fb2)
+        vela_settings_draw(fb2, fdt, menu, selected, timeout_ms);
     clean_framebuffer((uintptr_t)surface->framebuffer.render_address,
                       surface->framebuffer.buffer_size);
     if (has_second && fb2)
@@ -1024,6 +1260,117 @@ static int vela_key_poll(void)
 #endif
 }
 
+#if defined(VELA_KEYS) && VELA_KEYS
+static void vela_display_test_draw(vela_framebuffer_t *fb)
+{
+    static const uint32_t bars[] = {
+        0xffffffffU, 0xffffff00U, 0xff00ffffU, 0xff00ff00U,
+        0xffff00ffU, 0xffff0000U, 0xff0000ffU, 0xff000000U,
+    };
+    if (!fb || !fb->width || !fb->height) return;
+    for (uint32_t i = 0; i < sizeof(bars) / sizeof(bars[0]); ++i) {
+        uint32_t left = (uint32_t)((uint64_t)fb->width * i /
+                                   (sizeof(bars) / sizeof(bars[0])));
+        uint32_t right = (uint32_t)((uint64_t)fb->width * (i + 1U) /
+                                    (sizeof(bars) / sizeof(bars[0])));
+        menu_rect(fb, (int32_t)left, 0, right - left, fb->height, bars[i]);
+    }
+    menu_rect(fb, 0, 0, fb->width, fb->height / 5U, 0xff0d1117U);
+    uint32_t scale = fb->width / 280U;
+    if (!scale) scale = 1;
+    menu_text_center(fb, "DISPLAY TEST", (int32_t)(fb->height / 24U), scale);
+    menu_text_center(fb, "PRESS POWER TO RETURN",
+                     (int32_t)(fb->height / 12U),
+                     scale >= 2U ? scale / 2U : 1U);
+}
+
+static void vela_button_test_draw(vela_framebuffer_t *fb,
+                                   const char *last_event)
+{
+    if (!fb || !fb->width || !fb->height) return;
+    uint32_t scale = fb->width / 280U;
+    if (!scale) scale = 1;
+    fast_fill(fb, 0xff0d1117U);
+    menu_rect(fb, 0, 0, fb->width, 6U * scale, 0xff1f6febU);
+    menu_text_center(fb, "BUTTON TEST", (int32_t)(fb->height / 8U), scale);
+    menu_text_center(fb, last_event, (int32_t)(fb->height / 2U), scale);
+    menu_text_center(fb, "VOL UP DOWN TO TEST",
+                     (int32_t)(fb->height * 3U / 4U),
+                     scale >= 2U ? scale / 2U : 1U);
+    menu_text_center(fb, "PRESS POWER TWICE TO EXIT",
+                     (int32_t)(fb->height * 5U / 6U),
+                     scale >= 2U ? scale / 2U : 1U);
+}
+
+static int vela_test_page_present(const struct vela_display *display,
+                                   const struct vela_io *io,
+                                   const struct vela_surface *surface,
+                                   vela_framebuffer_t *fb2,
+                                   bool has_second)
+{
+    clean_framebuffer((uintptr_t)surface->framebuffer.render_address,
+                      surface->framebuffer.buffer_size);
+    if (has_second && fb2)
+        clean_framebuffer((uintptr_t)surface->framebuffer2.render_address,
+                          surface->framebuffer2.buffer_size);
+    vela_fb_sync();
+    return vela_display_present(display, io, surface);
+}
+
+static int vela_display_test_run(const struct vela_display *display,
+                                  const struct vela_io *io,
+                                  const struct vela_surface *surface,
+                                  vela_framebuffer_t *fb,
+                                  vela_framebuffer_t *fb2,
+                                  bool has_second)
+{
+    vela_display_test_draw(fb);
+    if (has_second && fb2) vela_display_test_draw(fb2);
+    int status = vela_test_page_present(display, io, surface, fb2,
+                                         has_second);
+    if (status) return status;
+    while (vela_key_poll() != PROBE_KEY_BOOT) vela_delay_ms(10);
+    vela_delay_ms(100);
+    return 0;
+}
+
+static int vela_button_test_run(const struct vela_display *display,
+                                 const struct vela_io *io,
+                                 const struct vela_surface *surface,
+                                 vela_framebuffer_t *fb,
+                                 vela_framebuffer_t *fb2,
+                                 bool has_second)
+{
+    const char *last_event = "PRESS A KEY";
+    bool power_seen = false;
+    for (;;) {
+        vela_button_test_draw(fb, last_event);
+        if (has_second && fb2) vela_button_test_draw(fb2, last_event);
+        int status = vela_test_page_present(display, io, surface, fb2,
+                                             has_second);
+        if (status) return status;
+
+        int key = vela_key_poll();
+        if (key == PROBE_KEY_BOOT) {
+            if (power_seen) break;
+            last_event = "POWER DETECTED - AGAIN TO EXIT";
+            power_seen = true;
+        } else if (key == PROBE_KEY_PREV) {
+            last_event = "VOLUME UP DETECTED";
+            power_seen = false;
+        } else if (key == PROBE_KEY_NEXT) {
+            last_event = "VOLUME DOWN DETECTED";
+            power_seen = false;
+        } else {
+            vela_delay_ms(10);
+            continue;
+        }
+    }
+    vela_delay_ms(100);
+    return 0;
+}
+#endif
+
 static bool vela_key_is_down(int key)
 {
     QcomKeyAction action = key == PROBE_KEY_NEXT ? QCOM_KEY_ACTION_DOWN :
@@ -1203,6 +1550,7 @@ int vela_main(uint64_t fdt_address, uint64_t arg1, uint64_t arg2, uint64_t arg3,
         status = show_solid(&display, &io, &surface, &fb, 0xffff0000UL);
         goto stop;
     }
+    uint32_t timeout_setting_ms = menu.timeout_ms ? menu.timeout_ms : 3000U;
     vela_framebuffer_t fb2;
     bool has_second = surface.has_second && !surface.second_combined &&
         surface.framebuffer2.render_address &&
@@ -1211,11 +1559,12 @@ int vela_main(uint64_t fdt_address, uint64_t arg1, uint64_t arg2, uint64_t arg3,
     /* Key selection runs after the MMU is up: the firmware DT is cached and
      * the arbiter window is Device, so the old pre-MMU 30 s stall is gone. */
     uint32_t selectable = vela_menu_selectable(&menu);
+    uint32_t manifest_items = menu.count ? menu.count - 1U : 0U;
     (void)vela_keys_init(fdt);
     if (vela_keys_ready && selectable > 1) {
         /* Three seconds by default.  Once the user moves the highlight, the
          * countdown is cancelled and the menu waits for Power. */
-        vela_menu_total_ms = menu.timeout_ms ? menu.timeout_ms : 3000;
+        vela_menu_total_ms = timeout_setting_ms;
         vela_menu_deadline = vela_now_ms() + vela_menu_total_ms;
         status = menu_present(&display, &io, &surface, &fb,
                               has_second ? &fb2 : NULL, has_second, &menu,
@@ -1253,6 +1602,89 @@ int vela_main(uint64_t fdt_address, uint64_t arg1, uint64_t arg2, uint64_t arg3,
                 repeat_key = key == PROBE_KEY_NEXT ? key : PROBE_KEY_NONE;
                 repeat_at = vela_now_ms() + 400;
             } else if (key == PROBE_KEY_BOOT) {
+                if (selected == manifest_items) {
+                    vela_delay_ms(100);
+                    vela_keys_prime();
+                    uint32_t settings_selected = 0;
+                    status = vela_settings_present(
+                        &display, &io, &surface, &fb,
+                        has_second ? &fb2 : NULL, has_second, fdt, &menu,
+                        settings_selected, timeout_setting_ms);
+                    if (status) goto stop;
+                    bool settings_open = true;
+                    while (settings_open) {
+                        int settings_key = vela_key_poll();
+                        bool redraw_settings = false;
+                        if (settings_key == PROBE_KEY_NEXT ||
+                            settings_key == PROBE_KEY_PREV) {
+                            settings_selected = settings_key == PROBE_KEY_NEXT
+                                ? (settings_selected + 1U) % 5U
+                                : (settings_selected + 4U) % 5U;
+                            redraw_settings = true;
+                        } else if (settings_key == PROBE_KEY_BOOT) {
+                            if (settings_selected == 0U) {
+                                menu.default_entry =
+                                    vela_settings_next_default(&menu);
+                                redraw_settings = true;
+                            } else if (settings_selected == 1U) {
+                                timeout_setting_ms =
+                                    vela_settings_next_timeout(
+                                        timeout_setting_ms);
+                                redraw_settings = true;
+                            } else if (settings_selected == 2U) {
+                                vela_keys_prime();
+                                status = vela_display_test_run(
+                                    &display, &io, &surface, &fb,
+                                    has_second ? &fb2 : NULL, has_second);
+                                if (status) goto stop;
+                                vela_keys_prime();
+                                redraw_settings = true;
+                            } else if (settings_selected == 3U) {
+                                vela_keys_prime();
+                                status = vela_button_test_run(
+                                    &display, &io, &surface, &fb,
+                                    has_second ? &fb2 : NULL, has_second);
+                                if (status) goto stop;
+                                vela_keys_prime();
+                                redraw_settings = true;
+                            } else {
+                                settings_open = false;
+                            }
+                        }
+                        if (redraw_settings) {
+                            status = vela_settings_present(
+                                &display, &io, &surface, &fb,
+                                has_second ? &fb2 : NULL, has_second, fdt,
+                                &menu, settings_selected, timeout_setting_ms);
+                            if (status) goto stop;
+                        }
+                        if (settings_open) vela_delay_ms(10);
+                    }
+                    vela_delay_ms(100);
+                    vela_keys_prime();
+                    repeat_key = PROBE_KEY_NONE;
+                    selected = menu.default_entry;
+                    timeout_active = timeout_setting_ms != 0;
+                    key_deadline = timeout_active
+                        ? vela_now_ms() + timeout_setting_ms : 0;
+                    vela_menu_total_ms = timeout_setting_ms;
+                    vela_menu_deadline = key_deadline;
+                    vela_menu_timeout_cancelled = false;
+                    last_seconds = vela_menu_seconds_left();
+                    if (vela_clock_valid) {
+                        uint32_t clock_now = vela_clock_seconds +
+                            (uint32_t)((vela_now_ms() -
+                                        vela_clock_base_ms) / 1000U);
+                        last_clock_minute = (uint32_t)(
+                            ((int64_t)clock_now + vela_clock_utc_offset) / 60);
+                    }
+                    status = menu_present(
+                        &display, &io, &surface, &fb,
+                        has_second ? &fb2 : NULL, has_second, &menu,
+                        selected);
+                    if (status) goto stop;
+                    continue;
+                }
                 vela_delay_ms(100);
                 break;
             } else {
@@ -1327,10 +1759,11 @@ int vela_main(uint64_t fdt_address, uint64_t arg1, uint64_t arg2, uint64_t arg3,
     }
     vela_delay_ms(menu.timeout_ms ? menu.timeout_ms : 3000);
 #endif
-    uint32_t manifest_items = menu.count ? menu.count - 1 : 0;
     if (selected == manifest_items) {
-        vela_psci_action(fdt, false);
+        /* SETTINGS is only entered from the live key loop above. */
     } else if (selected == manifest_items + 1) {
+        vela_psci_action(fdt, false);
+    } else if (selected == manifest_items + 2) {
         vela_psci_action(fdt, true);
     } else if (selected < manifest_items) {
         if (menu.entries[selected].type == MF_ENTRY_TYPE_LINUX) {

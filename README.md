@@ -155,11 +155,12 @@ both `"hlos"` and `"pon_hlos"` register names.
 
 ## Menu
 
-The selectable Manifest entries (Android, UEFI) are followed by two built-in
-items:
+The selectable Manifest entries (Android, UEFI) are followed by a Settings
+screen and two built-in power actions:
 
 | Item | Action |
 |---|---|
+| `SETTINGS` | Shows device information, changes the default boot entry and auto-boot timeout for this session, and provides display/button tests |
 | `REBOOT` | PSCI `SYSTEM_RESET` (`0x84000009`) via `arm,psci-1.0` / `method = "smc"` |
 | `POWER OFF` | PSCI `SYSTEM_OFF` (`0x84000008`) |
 
@@ -168,6 +169,12 @@ live).  Moving the highlight once cancels the countdown: the counter becomes
 `PRESS POWER` and the menu waits for a confirmation.  Keys already held when
 the menu appears are sampled only to settle debounce and their press edges
 are discarded, so the button used to reach the menu cannot boot an entry.
+Use volume up/down to highlight `SETTINGS`, then Power to open it. In Settings,
+volume keys move between controls; Power cycles the default boot entry or the
+timeout (`OFF`, 3, 5 or 10 seconds), starts the color-bar or button test, or
+returns to the menu. Press Power on a test screen to return; the button test
+uses two Power presses to exit. Boot-selection and timeout changes are
+session-only and are not written to storage.
 
 Polling is 10 ms with a two-sample debounce and no blocking delay after a
 selection change, so rapid taps are preserved.  Holding volume down repeats

@@ -18,6 +18,7 @@ OUT_H = ROOT / "include" / "icons.h"
 ICONS = (
     ("android", "android_robot_head.svg", "vela_icon_android", 12),
     ("uefi", "uefi_forum.svg", "vela_icon_uefi", 16),
+    ("settings", "settings.svg", "vela_icon_settings", 14),
     ("reboot", "reboot.svg", "vela_icon_reboot", 14),
     ("power", "power.svg", "vela_icon_power", 14),
 )
@@ -56,6 +57,7 @@ typedef struct {
 
 extern const vela_icon_t vela_icon_android;
 extern const vela_icon_t vela_icon_uefi;
+extern const vela_icon_t vela_icon_settings;
 extern const vela_icon_t vela_icon_reboot;
 extern const vela_icon_t vela_icon_power;
 """

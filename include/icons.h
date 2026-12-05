@@ -13,5 +13,6 @@ typedef struct {
 
 extern const vela_icon_t vela_icon_android;
 extern const vela_icon_t vela_icon_uefi;
+extern const vela_icon_t vela_icon_settings;
 extern const vela_icon_t vela_icon_reboot;
 extern const vela_icon_t vela_icon_power;
